@@ -5,6 +5,7 @@ import io.papermc.paper.command.brigadier.CommandSourceStack;
 import me.gabij.multiplebedspawn.MultipleBedSpawn;
 import me.gabij.multiplebedspawn.models.BedData;
 import me.gabij.multiplebedspawn.models.PlayerBedsData;
+import me.gabij.multiplebedspawn.utils.BedDataCache;
 import me.gabij.multiplebedspawn.utils.Keys;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -21,12 +22,10 @@ import static me.gabij.multiplebedspawn.utils.BedsUtils.checkIfIsBed;
 public class NameCommand implements BasicCommand {
     private final MultipleBedSpawn plugin;
 
-    // Single-argument constructor for Paper Lifecycle registration
     public NameCommand(MultipleBedSpawn plugin) {
         this.plugin = plugin;
     }
 
-    // Overloaded two-argument constructor for backward compatibility
     public NameCommand(MultipleBedSpawn plugin, String name) {
         this.plugin = plugin;
     }
@@ -45,7 +44,6 @@ public class NameCommand implements BasicCommand {
                     if (container.has(Keys.UUID, PersistentDataType.STRING)) {
                         bedUUID = container.get(Keys.UUID, PersistentDataType.STRING);
                     }
-                    tileState.update();
                 }
 
                 if (bedUUID == null) {
@@ -53,19 +51,16 @@ public class NameCommand implements BasicCommand {
                     return;
                 }
 
-                PersistentDataContainer playerData = p.getPersistentDataContainer();
-                if (playerData.has(Keys.BEDS, Keys.BEDS_TYPE)) {
-                    PlayerBedsData playerBedsData = playerData.get(Keys.BEDS, Keys.BEDS_TYPE);
-                    if (playerBedsData != null && playerBedsData.getPlayerBedData() != null
-                            && playerBedsData.hasBed(bedUUID)) {
-                        BedData bedData = playerBedsData.getPlayerBedData().get(bedUUID);
-                        bedData.setBedName(name);
-                        playerData.set(Keys.BEDS, Keys.BEDS_TYPE, playerBedsData);
-                        p.sendMessage(MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(
-                                plugin.getMessages("bed-name-registered-successfully-message")));
-                    } else {
-                        p.sendMessage(Component.text(plugin.getMessages("bed-not-registered-message"), NamedTextColor.RED));
-                    }
+                PlayerBedsData playerBedsData = BedDataCache.get(p);
+                if (playerBedsData != null && playerBedsData.getPlayerBedData() != null
+                        && playerBedsData.hasBed(bedUUID)) {
+                    BedData bedData = playerBedsData.getPlayerBedData().get(bedUUID);
+                    bedData.setBedName(name);
+                    BedDataCache.set(p, playerBedsData);
+                    p.sendMessage(MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(
+                            plugin.getMessages("bed-name-registered-successfully-message")));
+                } else {
+                    p.sendMessage(Component.text(plugin.getMessages("bed-not-registered-message"), NamedTextColor.RED));
                 }
             } else {
                 p.sendMessage(Component.text(plugin.getMessages("bed-not-found-message"), NamedTextColor.RED));

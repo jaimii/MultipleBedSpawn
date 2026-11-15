@@ -4,6 +4,7 @@ import io.papermc.paper.command.brigadier.BasicCommand;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import me.gabij.multiplebedspawn.MultipleBedSpawn;
 import me.gabij.multiplebedspawn.models.PlayerBedsData;
+import me.gabij.multiplebedspawn.utils.BedDataCache;
 import me.gabij.multiplebedspawn.utils.Keys;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -22,6 +23,10 @@ public class ShareCommand implements BasicCommand {
     private final MultipleBedSpawn plugin;
 
     public ShareCommand(MultipleBedSpawn plugin) {
+        this.plugin = plugin;
+    }
+
+    public ShareCommand(MultipleBedSpawn plugin, String name) {
         this.plugin = plugin;
     }
 
@@ -58,25 +63,19 @@ public class ShareCommand implements BasicCommand {
                     return;
                 }
 
-                PersistentDataContainer playerData = ownerPlayer.getPersistentDataContainer();
-                if (playerData.has(Keys.BEDS, Keys.BEDS_TYPE)) {
-                    PlayerBedsData playerBedsData = playerData.get(Keys.BEDS, Keys.BEDS_TYPE);
-                    if (playerBedsData != null && playerBedsData.getPlayerBedData() != null
-                            && playerBedsData.hasBed(bedUUID)) {
-                        PersistentDataContainer receiverData = receiverPlayer.getPersistentDataContainer();
-                        PlayerBedsData receiverBedsData = receiverData.has(Keys.BEDS, Keys.BEDS_TYPE)
-                                ? receiverData.get(Keys.BEDS, Keys.BEDS_TYPE)
-                                : new PlayerBedsData();
+                PlayerBedsData playerBedsData = BedDataCache.get(ownerPlayer);
+                if (playerBedsData != null && playerBedsData.getPlayerBedData() != null
+                        && playerBedsData.hasBed(bedUUID)) {
+                    PlayerBedsData receiverBedsData = BedDataCache.get(receiverPlayer);
 
-                        playerBedsData.shareBed(receiverBedsData, bedUUID);
-                        receiverData.set(Keys.BEDS, Keys.BEDS_TYPE, receiverBedsData);
-                        playerData.set(Keys.BEDS, Keys.BEDS_TYPE, playerBedsData);
+                    playerBedsData.shareBed(receiverBedsData, bedUUID);
+                    BedDataCache.set(receiverPlayer, receiverBedsData);
+                    BedDataCache.set(ownerPlayer, playerBedsData);
 
-                        receiverPlayer.sendMessage(MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(
-                                plugin.getMessages("bed-registered-successfully-message")));
-                    } else {
-                        ownerPlayer.sendMessage(Component.text(plugin.getMessages("bed-not-registered-message"), NamedTextColor.RED));
-                    }
+                    receiverPlayer.sendMessage(MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(
+                            plugin.getMessages("bed-registered-successfully-message")));
+                } else {
+                    ownerPlayer.sendMessage(Component.text(plugin.getMessages("bed-not-registered-message"), NamedTextColor.RED));
                 }
             } else {
                 ownerPlayer.sendMessage(Component.text(plugin.getMessages("bed-not-found-message"), NamedTextColor.RED));
