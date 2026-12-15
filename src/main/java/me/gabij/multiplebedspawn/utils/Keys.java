@@ -8,6 +8,7 @@ import org.bukkit.NamespacedKey;
 public class Keys {
     public static NamespacedKey BEDS;
     public static NamespacedKey HAS_PROP;
+    public static NamespacedKey IS_RESPAWNING;
     public static NamespacedKey IS_INVISIBLE;
     public static NamespacedKey CAN_PICKUP_ITEMS;
     public static NamespacedKey LAST_GAMEMODE;
@@ -25,6 +26,7 @@ public class Keys {
     public static void init(MultipleBedSpawn plugin) {
         BEDS = new NamespacedKey(plugin, "beds");
         HAS_PROP = new NamespacedKey(plugin, "hasProp");
+        IS_RESPAWNING = new NamespacedKey(plugin, "isRespawning");
         IS_INVISIBLE = new NamespacedKey(plugin, "isInvisible");
         CAN_PICKUP_ITEMS = new NamespacedKey(plugin, "canPickupItems");
         LAST_GAMEMODE = new NamespacedKey(plugin, "lastGameMode");

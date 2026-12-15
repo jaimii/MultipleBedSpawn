@@ -3,6 +3,7 @@ package me.gabij.multiplebedspawn.listeners;
 import me.gabij.multiplebedspawn.MultipleBedSpawn;
 import me.gabij.multiplebedspawn.utils.BedDataCache;
 import me.gabij.multiplebedspawn.utils.Keys;
+import me.gabij.multiplebedspawn.utils.PlayerUtils;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -11,9 +12,6 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
-
-import static me.gabij.multiplebedspawn.utils.PlayerUtils.stringToLocation;
-import static me.gabij.multiplebedspawn.utils.PlayerUtils.undoPropPlayer;
 
 public class PlayerJoinListener implements Listener {
     MultipleBedSpawn plugin;
@@ -26,17 +24,38 @@ public class PlayerJoinListener implements Listener {
     public void onPlayerJoinEvent(PlayerJoinEvent e) {
         Player p = e.getPlayer();
         PersistentDataContainer playerData = p.getPersistentDataContainer();
-        if (plugin.getConfig().getBoolean("spawn-on-sky") && playerData.has(Keys.SPAWN_LOC, PersistentDataType.STRING)) {
-            Location location = stringToLocation(playerData.get(Keys.SPAWN_LOC, PersistentDataType.STRING));
-            playerData.remove(Keys.SPAWN_LOC);
-            p.teleport(location);
+
+        // Only teleport to fallback spawn if the player disconnected while stuck in the death-respawn sky screen
+        boolean wasRespawning = playerData.has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN);
+        Location fallbackLocation = null;
+
+        if (wasRespawning && playerData.has(Keys.SPAWN_LOC, PersistentDataType.STRING)) {
+            fallbackLocation = PlayerUtils.stringToLocation(playerData.get(Keys.SPAWN_LOC, PersistentDataType.STRING));
         }
-        undoPropPlayer(p);
+
+        // Always clean up any orphaned SPAWN_LOC / IS_RESPAWNING / HAS_PROP keys
+        playerData.remove(Keys.SPAWN_LOC);
+        PlayerUtils.undoPropPlayer(p, false);
+
+        if (wasRespawning) {
+            if (fallbackLocation == null || !PlayerUtils.isInsideWorldBorder(fallbackLocation)) {
+                fallbackLocation = PlayerUtils.getSafeZeroSpawn(p.getWorld());
+            }
+            p.teleport(fallbackLocation);
+        }
     }
 
     @EventHandler
     public void onPlayerQuitEvent(PlayerQuitEvent e) {
-        // Prevents memory leaks by evicting disconnecting players from cache
-        BedDataCache.invalidate(e.getPlayer().getUniqueId());
+        Player p = e.getPlayer();
+        PersistentDataContainer playerData = p.getPersistentDataContainer();
+
+        // If player disconnects while immobilized in the Magic Mirror GUI (not death respawn), restore them immediately
+        if (!playerData.has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN)
+                && playerData.has(Keys.HAS_PROP, PersistentDataType.BOOLEAN)) {
+            PlayerUtils.undoPropPlayer(p, false);
+        }
+
+        BedDataCache.invalidate(p.getUniqueId());
     }
 }

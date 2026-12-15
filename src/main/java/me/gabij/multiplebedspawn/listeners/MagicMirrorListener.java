@@ -7,7 +7,6 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
-import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -37,8 +36,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-
-import static me.gabij.multiplebedspawn.listeners.RespawnMenuHandler.openRespawnMenu;
 
 public class MagicMirrorListener implements Listener {
 
@@ -153,6 +150,11 @@ public class MagicMirrorListener implements Listener {
             return;
         }
 
+        // Ignore if player is already in death respawn state
+        if (player.getPersistentDataContainer().has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN)) {
+            return;
+        }
+
         event.setCancelled(true);
 
         if (activeWarps.containsKey(player.getUniqueId())) {
@@ -163,7 +165,8 @@ public class MagicMirrorListener implements Listener {
             return;
         }
 
-        openRespawnMenu(player);
+        // Open explicitly in Magic Mirror mode (isDeathRespawn = false)
+        RespawnMenuHandler.openRespawnMenu(player, false);
     }
 
     public static boolean isWarping(Player player) {
@@ -186,19 +189,15 @@ public class MagicMirrorListener implements Listener {
         WarpSession session = new WarpSession();
         activeWarps.put(uuid, session);
 
-        // Enable blue glowing outline
         enableBlueGlow(player);
 
-        // Apply particle-hidden, icon-hidden WITHER potion effect during windup
         player.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, windupSeconds * 20 + 20, 0, false, false, false));
 
-        // Action Bar countdown colored in AQUA
         if (enableMessages) {
             player.sendActionBar(Component.text("Warping in " + windupSeconds + "...", NamedTextColor.AQUA));
         }
         playAudioEffect(player, 0.5f);
 
-        // Zero-allocation primitive coordinate particle emissions
         if (enableParticles) {
             session.particleTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
                 if (!player.isOnline()) return;
@@ -261,13 +260,16 @@ public class MagicMirrorListener implements Listener {
     @EventHandler
     public void onDamage(EntityDamageEvent event) {
         if (event.getEntity() instanceof Player player) {
-            // Exempt wither damage caused by the channel effect itself
             if (event.getCause() == EntityDamageEvent.DamageCause.WITHER && isWarping(player)) {
                 event.setCancelled(true);
                 return;
             }
 
-            // If taking external damage while warping or menu is open, cancel and restore player
+            // Do not interfere if player is in genuine death respawn state
+            if (player.getPersistentDataContainer().has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN)) {
+                return;
+            }
+
             if (isWarping(player) || player.getPersistentDataContainer().has(Keys.HAS_PROP, PersistentDataType.BOOLEAN)) {
                 cancelWarp(player, true);
                 PlayerUtils.undoPropPlayer(player);
@@ -286,7 +288,11 @@ public class MagicMirrorListener implements Listener {
 
     @EventHandler
     public void onDeath(PlayerDeathEvent event) {
-        cancelWarp(event.getPlayer(), false);
+        Player player = event.getPlayer();
+        cancelWarp(player, false);
+        if (!player.getPersistentDataContainer().has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN)) {
+            PlayerUtils.undoPropPlayer(player, false);
+        }
     }
 
     @EventHandler

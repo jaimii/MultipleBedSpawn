@@ -4,12 +4,13 @@ import me.gabij.multiplebedspawn.MultipleBedSpawn;
 import me.gabij.multiplebedspawn.models.BedData;
 import me.gabij.multiplebedspawn.models.PlayerBedsData;
 import org.bukkit.Bukkit;
-import org.bukkit.Location;
-import org.bukkit.World;
 import org.bukkit.GameMode;
+import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
+import org.bukkit.World;
+import org.bukkit.WorldBorder;
 import org.bukkit.entity.Player;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
@@ -33,7 +34,7 @@ public class PlayerUtils {
         if (first == -1 || second == -1) {
             return str.split(":");
         }
-        return new String[] {
+        return new String[]{
                 str.substring(0, first),
                 str.substring(first + 1, second),
                 str.substring(second + 1)
@@ -48,7 +49,7 @@ public class PlayerUtils {
         if (first == -1 || second == -1 || third == -1) {
             return str.split(":");
         }
-        return new String[] {
+        return new String[]{
                 str.substring(0, first),
                 str.substring(first + 1, second),
                 str.substring(second + 1, third),
@@ -62,8 +63,42 @@ public class PlayerUtils {
 
     public static Location stringToLocation(String locString) {
         String[] loc = splitFour(locString);
-        return new Location(Bukkit.getWorld(loc[0]), Double.parseDouble(loc[1]), Double.parseDouble(loc[2]),
+        World world = Bukkit.getWorld(loc[0]);
+        if (world == null) return null;
+        return new Location(world, Double.parseDouble(loc[1]), Double.parseDouble(loc[2]),
                 Double.parseDouble(loc[3]));
+    }
+
+    public static boolean isInsideWorldBorder(Location loc) {
+        if (loc == null || loc.getWorld() == null) return false;
+        return loc.getWorld().getWorldBorder().isInside(loc);
+    }
+
+    public static Location getSafeZeroSpawn(World world) {
+        WorldBorder border = world.getWorldBorder();
+        int x = 0;
+        int z = 0;
+        if (!border.isInside(new Location(world, 0.5, 64.0, 0.5))) {
+            Location center = border.getCenter();
+            x = center.getBlockX();
+            z = center.getBlockZ();
+        }
+        int spawnY = world.getHighestBlockYAt(x, z);
+        if (spawnY < world.getMinHeight()) {
+            spawnY = 64;
+        } else {
+            spawnY += 1;
+        }
+        return new Location(world, x + 0.5, spawnY, z + 0.5);
+    }
+
+    public static boolean isBedOnCooldown(PersistentDataContainer itemData) {
+        if (itemData.has(Keys.COOLDOWN, PersistentDataType.LONG)
+                && itemData.has(Keys.UUID, PersistentDataType.STRING)) {
+            long cooldown = itemData.get(Keys.COOLDOWN, PersistentDataType.LONG);
+            return cooldown > System.currentTimeMillis();
+        }
+        return false;
     }
 
     public static void playTeleportEffects(Location loc) {
@@ -89,14 +124,22 @@ public class PlayerUtils {
     }
 
     public static void setPropPlayer(Player p) {
+        boolean isDeathRespawn = p.getPersistentDataContainer().has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN);
+        setPropPlayer(p, isDeathRespawn);
+    }
+
+    public static void setPropPlayer(Player p, boolean isDeathRespawn) {
         PersistentDataContainer playerData = p.getPersistentDataContainer();
         if (!playerData.has(Keys.HAS_PROP, PersistentDataType.BOOLEAN)) {
             playerData.set(Keys.HAS_PROP, PersistentDataType.BOOLEAN, true);
             playerData.set(Keys.LAST_WALKSPEED, PersistentDataType.FLOAT, p.getWalkSpeed());
             p.setWalkSpeed(0f);
 
-            if (p.isDead()) {
+            if (isDeathRespawn) {
+                // Genuine Death Respawn: Spectator mode in the sky
                 p.setInvulnerable(true);
+                p.setFallDistance(0f);
+
                 playerData.set(Keys.IS_INVISIBLE, PersistentDataType.BOOLEAN, p.isInvisible());
                 p.setInvisible(true);
 
@@ -106,13 +149,11 @@ public class PlayerUtils {
                 playerData.set(Keys.LAST_GAMEMODE, PersistentDataType.STRING, p.getGameMode().name());
                 p.setGameMode(GameMode.SPECTATOR);
 
-                if (plugin.getConfig().getBoolean("spawn-on-sky")) {
-                    playerData.set(Keys.ALLOW_FLY, PersistentDataType.BOOLEAN, p.getAllowFlight());
-                    p.setAllowFlight(true);
-                    p.setFlying(true);
-                }
+                playerData.set(Keys.ALLOW_FLY, PersistentDataType.BOOLEAN, p.getAllowFlight());
+                p.setAllowFlight(true);
+                p.setFlying(true);
             } else {
-                // Alive Player: Stay in Survival, vulnerable, but fully immobilized
+                // Magic Mirror (Alive): Remain in Survival, vulnerable, but immobilized
                 p.setInvulnerable(false);
                 playerData.set(Keys.CAN_PICKUP_ITEMS, PersistentDataType.BOOLEAN, p.getCanPickupItems());
                 p.setCanPickupItems(false);
@@ -124,13 +165,22 @@ public class PlayerUtils {
     }
 
     public static void undoPropPlayer(Player p) {
+        undoPropPlayer(p, true);
+    }
+
+    public static void undoPropPlayer(Player p, boolean closeInventory) {
         PersistentDataContainer playerData = p.getPersistentDataContainer();
-        if (playerData.has(Keys.HAS_PROP, PersistentDataType.BOOLEAN)) {
+        if (playerData.has(Keys.HAS_PROP, PersistentDataType.BOOLEAN)
+                || playerData.has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN)) {
+
             playerData.remove(Keys.HAS_PROP);
+            playerData.remove(Keys.IS_RESPAWNING);
+            playerData.remove(Keys.SPAWN_LOC);
 
             p.removePotionEffect(PotionEffectType.SLOWNESS);
             p.removePotionEffect(PotionEffectType.JUMP_BOOST);
             p.setInvulnerable(false);
+            p.setFallDistance(0f);
 
             if (playerData.has(Keys.IS_INVISIBLE, PersistentDataType.BOOLEAN)) {
                 p.setInvisible(playerData.get(Keys.IS_INVISIBLE, PersistentDataType.BOOLEAN));
@@ -161,52 +211,61 @@ public class PlayerUtils {
                     p.setGameMode(GameMode.SURVIVAL);
                 }
                 playerData.remove(Keys.LAST_GAMEMODE);
-            } else if (p.getGameMode() == GameMode.SPECTATOR) {
-                p.setGameMode(GameMode.SURVIVAL);
             }
 
-            if (plugin.getConfig().getBoolean("spawn-on-sky") && p.getGameMode() == GameMode.SPECTATOR) {
-                if (playerData.has(Keys.ALLOW_FLY, PersistentDataType.BOOLEAN)) {
-                    p.setAllowFlight(playerData.get(Keys.ALLOW_FLY, PersistentDataType.BOOLEAN));
-                    playerData.remove(Keys.ALLOW_FLY);
-                } else {
-                    p.setAllowFlight(false);
+            if (playerData.has(Keys.ALLOW_FLY, PersistentDataType.BOOLEAN)) {
+                boolean prevAllowFly = playerData.get(Keys.ALLOW_FLY, PersistentDataType.BOOLEAN);
+                p.setAllowFlight(prevAllowFly);
+                if (!prevAllowFly) {
+                    p.setFlying(false);
                 }
-                p.setFlying(false);
+                playerData.remove(Keys.ALLOW_FLY);
             }
 
-            p.closeInventory();
+            if (closeInventory) {
+                p.closeInventory();
+            }
         }
     }
 
     public static void teleportPlayer(Player p, PersistentDataContainer data, PersistentDataContainer playerData,
                                       PlayerBedsData playerBedsData, String uuid) {
-        boolean isOkayToTP = true;
+        teleportPlayer(p, data, playerData, playerBedsData, uuid, false);
+    }
 
-        if (data.has(Keys.COOLDOWN, PersistentDataType.LONG)
-                && data.has(Keys.UUID, PersistentDataType.STRING)) {
-
-            long cooldown = data.get(Keys.COOLDOWN, PersistentDataType.LONG);
-            if (cooldown > System.currentTimeMillis()) {
-                isOkayToTP = false;
-            }
+    public static void teleportPlayer(Player p, PersistentDataContainer data, PersistentDataContainer playerData,
+                                      PlayerBedsData playerBedsData, String uuid, boolean playMagicMirrorEffects) {
+        if (isBedOnCooldown(data)) {
+            return;
         }
 
-        if (isOkayToTP) {
-            HashMap<String, BedData> beds = playerBedsData.getPlayerBedData();
+        HashMap<String, BedData> beds = playerBedsData.getPlayerBedData();
+        BedData targetBed = beds.get(uuid);
+        if (targetBed == null) {
             undoPropPlayer(p);
-            String[] loc = splitThree(beds.get(uuid).getBedSpawnCoords());
-            World world = Bukkit.getWorld(beds.get(uuid).getBedWorld());
-            Location locSpawn = new Location(world, Double.parseDouble(loc[0]), Double.parseDouble(loc[1]),
-                    Double.parseDouble(loc[2]));
-            if (!p.hasPermission("multiplebedspawn.skipcooldown")) {
-                beds.get(uuid).setBedCooldown(
-                        System.currentTimeMillis() + (plugin.getConfig().getLong("bed-cooldown") * 1000));
-            }
-            BedDataCache.set(p, playerBedsData);
-            playerData.remove(Keys.SPAWN_LOC);
+            return;
+        }
 
-            p.teleport(locSpawn);
+        World world = Bukkit.getWorld(targetBed.getBedWorld());
+        if (world == null) {
+            undoPropPlayer(p);
+            return;
+        }
+
+        String[] loc = splitThree(targetBed.getBedSpawnCoords());
+        Location locSpawn = new Location(world, Double.parseDouble(loc[0]), Double.parseDouble(loc[1]),
+                Double.parseDouble(loc[2]));
+
+        undoPropPlayer(p);
+
+        if (!p.hasPermission("multiplebedspawn.skipcooldown")) {
+            targetBed.setBedCooldown(
+                    System.currentTimeMillis() + (plugin.getConfig().getLong("bed-cooldown") * 1000));
+        }
+        BedDataCache.set(p, playerBedsData);
+
+        p.teleport(locSpawn);
+        if (playMagicMirrorEffects) {
             playTeleportEffects(locSpawn);
         }
     }
@@ -225,12 +284,15 @@ public class PlayerUtils {
     }
 
     public static Integer getPlayerBedsCount(Player p) {
+        return getPlayerBedsCount(p, getPlayerRespawnLoc(p).getWorld());
+    }
+
+    public static Integer getPlayerBedsCount(Player p, World targetWorld) {
         PlayerBedsData playerBedsData = BedDataCache.get(p);
         int playerBedsCount = 0;
         if (playerBedsData != null && playerBedsData.getPlayerBedData() != null) {
             HashMap<String, BedData> beds = playerBedsData.getPlayerBedData();
-            World world = getPlayerRespawnLoc(p).getWorld();
-            String worldName = world.getName();
+            String worldName = targetWorld != null ? targetWorld.getName() : p.getWorld().getName();
             boolean linkWorlds = plugin.getConfig().getBoolean("link-worlds");
 
             playerBedsCount = beds.size();
