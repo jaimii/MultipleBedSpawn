@@ -2,6 +2,7 @@ package me.gabij.multiplebedspawn.listeners;
 
 import me.gabij.multiplebedspawn.MultipleBedSpawn;
 import me.gabij.multiplebedspawn.models.BedData;
+import me.gabij.multiplebedspawn.models.BedMenuHolder;
 import me.gabij.multiplebedspawn.models.PlayerBedsData;
 import me.gabij.multiplebedspawn.utils.BedDataCache;
 import me.gabij.multiplebedspawn.utils.BedsUtils;
@@ -10,10 +11,12 @@ import me.gabij.multiplebedspawn.utils.PlayerUtils;
 import me.gabij.multiplebedspawn.utils.RunCommandUtils;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -28,72 +31,86 @@ import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-
-import static me.gabij.multiplebedspawn.utils.BedsUtils.checksIfBedExists;
+import java.util.Map;
 
 public class RespawnMenuHandler implements Listener {
 
-    static MultipleBedSpawn plugin;
+    private static final Component COORDS_LABEL = Component.text("Coords: ", NamedTextColor.BLUE, TextDecoration.BOLD)
+            .decoration(TextDecoration.ITALIC, false);
+    private static final Component BIOME_LABEL = Component.text("Biome: ", NamedTextColor.BLUE, TextDecoration.BOLD)
+            .decoration(TextDecoration.ITALIC, false);
+    private static final Component SPAWN_BUTTON_NAME = Component.text("SPAWN", NamedTextColor.BLUE, TextDecoration.BOLD)
+            .decoration(TextDecoration.ITALIC, false);
+
+    private static MultipleBedSpawn plugin;
+    private static Component cachedGuiTitle;
 
     public RespawnMenuHandler(MultipleBedSpawn plugin) {
         RespawnMenuHandler.plugin = plugin;
+        String plainTitle = PlainTextComponentSerializer.plainText().serialize(
+                MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(plugin.getMessages("menu-title")));
+        cachedGuiTitle = Component.text(plainTitle, NamedTextColor.BLUE, TextDecoration.BOLD);
     }
 
-    public static void updateItens(Inventory gui, Player p) {
-        if (!gui.getViewers().isEmpty()) {
-            ItemStack[] itens = gui.getContents();
-            boolean hasActiveCooldown = false;
+    public static void updateItens(Inventory gui, Player p, List<Integer> cooldownSlots) {
+        if (gui.getViewers().isEmpty() || cooldownSlots.isEmpty()) {
+            return;
+        }
 
-            boolean disableWorld = plugin.getConfig().getBoolean("disable-bed-world-desc");
-            boolean disableCoords = plugin.getConfig().getBoolean("disable-bed-coords-desc");
-            String cdTextTemplate = plugin.getMessages("cooldown-text");
+        boolean disableWorld = plugin.getConfig().getBoolean("disable-bed-world-desc");
+        boolean disableCoords = plugin.getConfig().getBoolean("disable-bed-coords-desc");
+        String cdTextTemplate = plugin.getMessages("cooldown-text");
+        int optionsCount = 3 - (disableWorld ? 1 : 0) - (disableCoords ? 1 : 0);
+        long now = System.currentTimeMillis();
 
-            for (ItemStack item : itens) {
-                if (item != null && item.hasItemMeta()) {
-                    ItemMeta item_meta = item.getItemMeta();
-                    PersistentDataContainer data = item_meta.getPersistentDataContainer();
+        Iterator<Integer> it = cooldownSlots.iterator();
+        while (it.hasNext()) {
+            int slot = it.next();
+            ItemStack item = gui.getItem(slot);
+            if (item == null || !item.hasItemMeta()) {
+                it.remove();
+                continue;
+            }
 
-                    if (data.has(Keys.COOLDOWN, PersistentDataType.LONG)
-                            && data.has(Keys.UUID, PersistentDataType.STRING)) {
+            ItemMeta itemMeta = item.getItemMeta();
+            PersistentDataContainer data = itemMeta.getPersistentDataContainer();
+            Long cooldown = data.get(Keys.COOLDOWN, PersistentDataType.LONG);
 
-                        long cooldown = data.get(Keys.COOLDOWN, PersistentDataType.LONG);
-                        List<Component> lore = item_meta.lore();
+            if (cooldown == null) {
+                it.remove();
+                continue;
+            }
 
-                        int optionsCount = 3;
-                        if (disableWorld) optionsCount--;
-                        if (disableCoords) optionsCount--;
-
-                        if (cooldown > System.currentTimeMillis()) {
-                            hasActiveCooldown = true;
-                            long sec = (cooldown - System.currentTimeMillis()) / 1000;
-                            String seconds = Long.toString(sec);
-                            if (lore == null) {
-                                lore = new ArrayList<>();
-                            }
-                            Component cdComp = MultipleBedSpawn.LEGACY_SERIALIZER.deserialize("&6&l" + cdTextTemplate.replace("{1}", seconds));
-                            if (lore.size() > optionsCount) {
-                                lore.set(optionsCount, cdComp);
-                            } else {
-                                lore.add(cdComp);
-                            }
-                        } else {
-                            if (lore != null && lore.size() > optionsCount) {
-                                lore.remove(optionsCount);
-                            }
-                        }
-
-                        item_meta.lore(lore);
-                        item.setItemMeta(item_meta);
-                    }
+            List<Component> lore = itemMeta.lore();
+            if (cooldown > now) {
+                String seconds = Long.toString((cooldown - now) / 1000);
+                if (lore == null) {
+                    lore = new ArrayList<>();
                 }
+                Component cdComp = MultipleBedSpawn.LEGACY_SERIALIZER
+                        .deserialize("&6&l" + cdTextTemplate.replace("{1}", seconds))
+                        .decoration(TextDecoration.ITALIC, false);
+                if (lore.size() > optionsCount) {
+                    lore.set(optionsCount, cdComp);
+                } else {
+                    lore.add(cdComp);
+                }
+            } else {
+                if (lore != null && lore.size() > optionsCount) {
+                    lore.remove(optionsCount);
+                }
+                data.remove(Keys.COOLDOWN);
+                it.remove();
             }
 
-            if (hasActiveCooldown) {
-                Bukkit.getScheduler().runTaskLater(plugin, () -> updateItens(gui, p), 10L);
-            }
+            itemMeta.lore(lore);
+            item.setItemMeta(itemMeta);
+        }
+
+        if (!cooldownSlots.isEmpty()) {
+            Bukkit.getScheduler().runTaskLater(plugin, () -> updateItens(gui, p, cooldownSlots), 10L);
         }
     }
 
@@ -107,7 +124,6 @@ public class RespawnMenuHandler implements Listener {
         World targetWorld = isDeathRespawn ? PlayerUtils.getPlayerRespawnLoc(p).getWorld() : p.getWorld();
         int playerBedsCount = PlayerUtils.getPlayerBedsCount(p, targetWorld);
 
-        // On death respawn with 0 beds, fall back safely to spawn without opening GUI
         if (isDeathRespawn && playerBedsCount <= 0) {
             Location fallback = PlayerUtils.getPlayerRespawnLoc(p);
             PlayerUtils.undoPropPlayer(p);
@@ -118,13 +134,13 @@ public class RespawnMenuHandler implements Listener {
             return;
         }
 
-        // Open menu (for Magic Mirror, opens even with 0 beds so player can still pick SPAWN)
         PlayerUtils.setPropPlayer(p, isDeathRespawn);
 
         int bedCount = playerBedsCount + 1;
         int invSize = Math.min(54, ((bedCount + 8) / 9) * 9);
-        Inventory gui = Bukkit.createInventory(p, invSize,
-                MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(plugin.getMessages("menu-title")));
+        BedMenuHolder holder = new BedMenuHolder(BedMenuHolder.MenuType.RESPAWN, isDeathRespawn);
+        Inventory gui = Bukkit.createInventory(holder, invSize, cachedGuiTitle);
+        holder.setInventory(gui);
 
         HashMap<String, BedData> beds = playerBedsData.getPlayerBedData();
         boolean linkWorlds = plugin.getConfig().getBoolean("link-worlds");
@@ -132,74 +148,74 @@ public class RespawnMenuHandler implements Listener {
         boolean disableWorld = plugin.getConfig().getBoolean("disable-bed-world-desc");
         boolean disableCoords = plugin.getConfig().getBoolean("disable-bed-coords-desc");
         String defaultNameTemplate = plugin.getMessages("default-bed-name");
+        long now = System.currentTimeMillis();
 
-        AtomicBoolean hasCooldown = new AtomicBoolean(false);
-        AtomicInteger cont = new AtomicInteger(1);
-        beds.forEach((uuid, bed) -> {
-            if (!linkWorlds && !bed.getBedWorld().equalsIgnoreCase(currentWorldName)) {
-                return;
+        List<Integer> cooldownSlots = new ArrayList<>();
+        int slotIndex = 0;
+        int displayIndex = 1;
+
+        for (Map.Entry<String, BedData> entry : beds.entrySet()) {
+            if (slotIndex >= invSize - 1) break;
+            String uuid = entry.getKey();
+            BedData bed = entry.getValue();
+            if (bed == null || (!linkWorlds && !bed.getBedWorld().equalsIgnoreCase(currentWorldName))) {
+                continue;
             }
 
             ItemStack item = new ItemStack(bed.getBedMaterial(), 1);
-            ItemMeta item_meta = item.getItemMeta();
-            String bedName = defaultNameTemplate.replace("{1}", cont.toString());
-            Component nameComp = MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(bed.getBedName() != null ? bed.getBedName() : bedName);
-            item_meta.displayName(nameComp);
+            ItemMeta itemMeta = item.getItemMeta();
+            String defaultName = defaultNameTemplate.replace("{1}", Integer.toString(displayIndex++));
+            itemMeta.displayName(BedsUtils.formatBedName(bed.getBedName(), defaultName));
 
-            PersistentDataContainer data = item_meta.getPersistentDataContainer();
+            PersistentDataContainer data = itemMeta.getPersistentDataContainer();
+            int bx = bed.getBlockX();
+            int by = bed.getBlockY();
+            int bz = bed.getBlockZ();
 
-            List<Component> lore = new ArrayList<>();
+            List<Component> lore = new ArrayList<>(3);
             if (!disableWorld) {
-                lore.add(Component.text(bed.getBedWorld().toUpperCase(), NamedTextColor.DARK_PURPLE));
+                lore.add(Component.text(bed.getBedWorld().toUpperCase(), NamedTextColor.BLUE, TextDecoration.BOLD)
+                        .decoration(TextDecoration.ITALIC, false));
             }
-            String[] location = PlayerUtils.splitThree(bed.getBedCoords());
             if (!disableCoords) {
-                String locText = "X: " + location[0].substring(0, location[0].length() - 2) +
-                        " Y: " + location[1].substring(0, location[1].length() - 2) +
-                        " Z: " + location[2].substring(0, location[2].length() - 2);
-                lore.add(Component.text(locText, NamedTextColor.GRAY));
+                lore.add(COORDS_LABEL.append(
+                        Component.text("X: " + bx + " Y: " + by + " Z: " + bz, NamedTextColor.AQUA)
+                                .decoration(TextDecoration.BOLD, false)));
             }
 
             World world = Bukkit.getWorld(bed.getBedWorld());
             if (world != null) {
-                int bx = (int) Double.parseDouble(location[0]);
-                int by = (int) Double.parseDouble(location[1]);
-                int bz = (int) Double.parseDouble(location[2]);
                 org.bukkit.block.Biome biome = world.getBiome(bx, by, bz);
-                Component biomeComp = Component.text("Biome: ", NamedTextColor.GOLD)
-                        .append(Component.text(BedsUtils.formatBiomeName(biome.getKey().getKey()), NamedTextColor.GREEN));
-                lore.add(biomeComp);
+                lore.add(BIOME_LABEL.append(
+                        Component.text(BedsUtils.formatBiomeName(biome.getKey().getKey()), NamedTextColor.AQUA)
+                                .decoration(TextDecoration.BOLD, false)));
             }
 
             if (bed.getBedCooldown() > 0L) {
                 long cooldown = bed.getBedCooldown();
-                if (cooldown > System.currentTimeMillis()) {
-                    hasCooldown.set(true);
+                if (cooldown > now) {
                     data.set(Keys.COOLDOWN, PersistentDataType.LONG, cooldown);
+                    cooldownSlots.add(slotIndex);
                 } else {
                     bed.setBedCooldown(0L);
                 }
             }
 
             data.set(Keys.UUID, PersistentDataType.STRING, uuid);
-            data.set(Keys.LOCATION, PersistentDataType.STRING, bed.getBedCoords());
-            data.set(Keys.WORLD, PersistentDataType.STRING, bed.getBedWorld());
-
-            item_meta.lore(lore);
-            item.setItemMeta(item_meta);
-            gui.addItem(item);
-            cont.getAndIncrement();
-        });
-
-        if (hasCooldown.get()) {
-            Bukkit.getScheduler().runTaskLater(plugin, () -> updateItens(gui, p), 10L);
+            itemMeta.lore(lore);
+            item.setItemMeta(itemMeta);
+            gui.setItem(slotIndex++, item);
         }
 
-        ItemStack item = new ItemStack(Material.GRASS_BLOCK, 1);
-        ItemMeta item_meta = item.getItemMeta();
-        item_meta.displayName(Component.text("SPAWN", NamedTextColor.YELLOW));
-        item.setItemMeta(item_meta);
-        gui.setItem(invSize - 1, item);
+        if (!cooldownSlots.isEmpty()) {
+            Bukkit.getScheduler().runTaskLater(plugin, () -> updateItens(gui, p, cooldownSlots), 10L);
+        }
+
+        ItemStack spawnItem = new ItemStack(Material.GRASS_BLOCK, 1);
+        ItemMeta spawnMeta = spawnItem.getItemMeta();
+        spawnMeta.displayName(SPAWN_BUTTON_NAME);
+        spawnItem.setItemMeta(spawnMeta);
+        gui.setItem(invSize - 1, spawnItem);
 
         Bukkit.getScheduler().runTask(plugin, () -> {
             if (p.isOnline() && p.getPersistentDataContainer().has(Keys.HAS_PROP, PersistentDataType.BOOLEAN)) {
@@ -210,98 +226,63 @@ public class RespawnMenuHandler implements Listener {
 
     @EventHandler
     public void onMenuClick(InventoryClickEvent e) {
-        String viewTitle = PlainTextComponentSerializer.plainText().serialize(e.getView().title());
-        String menuTitle = PlainTextComponentSerializer.plainText().serialize(MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(plugin.getMessages("menu-title")));
+        if (!(e.getView().getTopInventory().getHolder(false) instanceof BedMenuHolder holder)
+                || holder.getType() != BedMenuHolder.MenuType.RESPAWN) {
+            return;
+        }
 
-        if (viewTitle.equalsIgnoreCase(menuTitle)) {
-            e.setCancelled(true);
-            if (e.getClickedInventory() == null || !e.getClickedInventory().equals(e.getView().getTopInventory())) {
+        e.setCancelled(true);
+        if (e.getClickedInventory() == null || !e.getClickedInventory().equals(e.getView().getTopInventory())) {
+            return;
+        }
+
+        Player p = (Player) e.getWhoClicked();
+        ItemStack clicked = e.getCurrentItem();
+        if (clicked == null || clicked.getType() == Material.AIR) {
+            return;
+        }
+
+        PersistentDataContainer playerData = p.getPersistentDataContainer();
+        boolean isDeathRespawn = holder.isDeathRespawn() || playerData.has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN);
+        PlayerBedsData playerBedsData = BedDataCache.get(p);
+        int invSize = e.getView().getTopInventory().getSize();
+        int index = e.getSlot();
+
+        if (Tag.BEDS.isTagged(clicked.getType())) {
+            ItemMeta itemMeta = clicked.getItemMeta();
+            PersistentDataContainer data = itemMeta.getPersistentDataContainer();
+
+            if (PlayerUtils.isBedOnCooldown(data)) {
                 return;
             }
 
-            Player p = (Player) e.getWhoClicked();
-            ItemStack clicked = e.getCurrentItem();
-            if (clicked == null || clicked.getType() == Material.AIR) {
-                return;
-            }
-
-            PersistentDataContainer playerData = p.getPersistentDataContainer();
-            // Explicitly distinguish genuine death respawn from Magic Mirror warp
-            boolean isDeathRespawn = playerData.has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN);
-            PlayerBedsData playerBedsData = BedDataCache.get(p);
-            int invSize = e.getView().getTopInventory().getSize();
-            int index = e.getSlot();
-
-            if (clicked.getType().toString().toLowerCase().contains("bed")) {
-                ItemMeta item_meta = clicked.getItemMeta();
-                PersistentDataContainer data = item_meta.getPersistentDataContainer();
-
-                // Check cooldown before closing GUI or initiating windup
-                if (PlayerUtils.isBedOnCooldown(data)) {
-                    return;
-                }
-
-                String[] bedCoord = PlayerUtils.splitThree(data.get(Keys.LOCATION, PersistentDataType.STRING));
-                String worldName = data.get(Keys.WORLD, PersistentDataType.STRING);
-                World bedWorld = Bukkit.getWorld(worldName);
-                Location location = new Location(bedWorld, Double.parseDouble(bedCoord[0]),
-                        Double.parseDouble(bedCoord[1]), Double.parseDouble(bedCoord[2]));
-                String uuid = data.get(Keys.UUID, PersistentDataType.STRING);
-
-                // Prevent teleporting outside the world border
-                if (!PlayerUtils.isInsideWorldBorder(location)) {
-                    p.sendMessage(Component.text("That bed is outside the world border!", NamedTextColor.RED));
-                    return;
-                }
-
-                if (checksIfBedExists(location, p, uuid, true)) {
-                    if (isDeathRespawn) {
-                        // Death Respawn: Instantaneous, no Magic Mirror windup or effects
-                        PlayerUtils.teleportPlayer(p, data, playerData, playerBedsData, uuid, false);
-                    } else {
-                        // Magic Mirror: Restore Survival movement and start windup
-                        int windup = plugin.getConfig().getInt("magic-mirror.windup", 3);
-                        PlayerUtils.undoPropPlayer(p);
-                        final PlayerBedsData finalBedsData = playerBedsData;
-
-                        if (windup > 0) {
-                            MagicMirrorListener.startWarp(p, () -> {
-                                boolean enableLightning = plugin.getConfig().getBoolean("magic-mirror.enable-lightning", true);
-                                Location departLoc = p.getLocation();
-                                if (enableLightning && departLoc.getWorld() != null) {
-                                    departLoc.getWorld().strikeLightningEffect(departLoc);
-                                }
-                                PlayerUtils.teleportPlayer(p, data, p.getPersistentDataContainer(), finalBedsData, uuid, true);
-                            });
-                        } else {
-                            boolean enableLightning = plugin.getConfig().getBoolean("magic-mirror.enable-lightning", true);
-                            Location departLoc = p.getLocation();
-                            if (enableLightning && departLoc.getWorld() != null) {
-                                departLoc.getWorld().strikeLightningEffect(departLoc);
-                            }
-                            PlayerUtils.teleportPlayer(p, data, playerData, finalBedsData, uuid, true);
-                        }
-                    }
-                } else {
-                    if (isDeathRespawn) {
-                        Bukkit.getScheduler().runTaskLater(plugin, () -> openRespawnMenu(p, true), 1L);
-                    } else {
-                        PlayerUtils.undoPropPlayer(p);
-                    }
-                }
-            } else if (index == invSize - 1 && clicked.getType() == Material.GRASS_BLOCK) {
-                World world = p.getWorld();
-                Location target = PlayerUtils.getSafeZeroSpawn(world);
-
+            String uuid = data.get(Keys.UUID, PersistentDataType.STRING);
+            BedData targetBed = uuid != null ? playerBedsData.getPlayerBedData().get(uuid) : null;
+            if (targetBed == null) {
                 if (isDeathRespawn) {
-                    // Death Respawn: Instantaneous teleport to 0, 0 with no Magic Mirror effects
-                    PlayerUtils.undoPropPlayer(p);
-                    p.teleport(target);
-                    RunCommandUtils.runCommandOnSpawn(p);
+                    Bukkit.getScheduler().runTaskLater(plugin, () -> openRespawnMenu(p, true), 1L);
                 } else {
-                    // Magic Mirror: Restore Survival movement and run windup
                     PlayerUtils.undoPropPlayer(p);
+                }
+                return;
+            }
+
+            World bedWorld = Bukkit.getWorld(targetBed.getBedWorld());
+            int bx = targetBed.getBlockX();
+            int by = targetBed.getBlockY();
+            int bz = targetBed.getBlockZ();
+
+            if (!PlayerUtils.isInsideWorldBorder(bedWorld, bx, bz)) {
+                p.sendMessage(Component.text("That bed is outside the world border!", NamedTextColor.RED));
+                return;
+            }
+
+            if (BedsUtils.checksIfBedExists(bedWorld, bx, by, bz, p, uuid, true)) {
+                if (isDeathRespawn) {
+                    PlayerUtils.teleportPlayer(p, data, playerData, playerBedsData, uuid, false);
+                } else {
                     int windup = plugin.getConfig().getInt("magic-mirror.windup", 3);
+                    PlayerUtils.undoPropPlayer(p);
 
                     if (windup > 0) {
                         MagicMirrorListener.startWarp(p, () -> {
@@ -310,11 +291,37 @@ public class RespawnMenuHandler implements Listener {
                             if (enableLightning && departLoc.getWorld() != null) {
                                 departLoc.getWorld().strikeLightningEffect(departLoc);
                             }
-                            p.teleport(target);
-                            PlayerUtils.playTeleportEffects(target);
-                            RunCommandUtils.runCommandOnSpawn(p);
+                            PlayerUtils.teleportPlayer(p, data, p.getPersistentDataContainer(), playerBedsData, uuid, true);
                         });
                     } else {
+                        boolean enableLightning = plugin.getConfig().getBoolean("magic-mirror.enable-lightning", true);
+                        Location departLoc = p.getLocation();
+                        if (enableLightning && departLoc.getWorld() != null) {
+                            departLoc.getWorld().strikeLightningEffect(departLoc);
+                        }
+                        PlayerUtils.teleportPlayer(p, data, playerData, playerBedsData, uuid, true);
+                    }
+                }
+            } else {
+                if (isDeathRespawn) {
+                    Bukkit.getScheduler().runTaskLater(plugin, () -> openRespawnMenu(p, true), 1L);
+                } else {
+                    PlayerUtils.undoPropPlayer(p);
+                }
+            }
+        } else if (index == invSize - 1 && clicked.getType() == Material.GRASS_BLOCK) {
+            Location target = PlayerUtils.getSafeZeroSpawn(p.getWorld());
+
+            if (isDeathRespawn) {
+                PlayerUtils.undoPropPlayer(p);
+                p.teleport(target);
+                RunCommandUtils.runCommandOnSpawn(p);
+            } else {
+                PlayerUtils.undoPropPlayer(p);
+                int windup = plugin.getConfig().getInt("magic-mirror.windup", 3);
+
+                if (windup > 0) {
+                    MagicMirrorListener.startWarp(p, () -> {
                         boolean enableLightning = plugin.getConfig().getBoolean("magic-mirror.enable-lightning", true);
                         Location departLoc = p.getLocation();
                         if (enableLightning && departLoc.getWorld() != null) {
@@ -323,7 +330,16 @@ public class RespawnMenuHandler implements Listener {
                         p.teleport(target);
                         PlayerUtils.playTeleportEffects(target);
                         RunCommandUtils.runCommandOnSpawn(p);
+                    });
+                } else {
+                    boolean enableLightning = plugin.getConfig().getBoolean("magic-mirror.enable-lightning", true);
+                    Location departLoc = p.getLocation();
+                    if (enableLightning && departLoc.getWorld() != null) {
+                        departLoc.getWorld().strikeLightningEffect(departLoc);
                     }
+                    p.teleport(target);
+                    PlayerUtils.playTeleportEffects(target);
+                    RunCommandUtils.runCommandOnSpawn(p);
                 }
             }
         }
@@ -331,28 +347,26 @@ public class RespawnMenuHandler implements Listener {
 
     @EventHandler
     public void onMenuClose(InventoryCloseEvent e) {
-        String viewTitle = PlainTextComponentSerializer.plainText().serialize(e.getView().title());
-        String menuTitle = PlainTextComponentSerializer.plainText().serialize(MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(plugin.getMessages("menu-title")));
+        if (!(e.getView().getTopInventory().getHolder(false) instanceof BedMenuHolder holder)
+                || holder.getType() != BedMenuHolder.MenuType.RESPAWN) {
+            return;
+        }
 
-        if (viewTitle.equalsIgnoreCase(menuTitle)) {
-            Player p = (Player) e.getPlayer();
-            PersistentDataContainer playerData = p.getPersistentDataContainer();
-            boolean isDeathRespawn = playerData.has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN);
+        Player p = (Player) e.getPlayer();
+        PersistentDataContainer playerData = p.getPersistentDataContainer();
+        boolean isDeathRespawn = holder.isDeathRespawn() || playerData.has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN);
 
-            if (!isDeathRespawn) {
-                // Magic Mirror closed via ESC: restore normal Survival state without re-closing inventory
-                PlayerUtils.undoPropPlayer(p, false);
-                return;
-            }
+        if (!isDeathRespawn) {
+            PlayerUtils.undoPropPlayer(p, false);
+            return;
+        }
 
-            // Genuine death respawn closed via ESC before choosing: safely re-open 1 tick later
-            if (playerData.has(Keys.HAS_PROP, PersistentDataType.BOOLEAN)) {
-                Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                    if (p.isOnline() && p.getPersistentDataContainer().has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN)) {
-                        openRespawnMenu(p, true);
-                    }
-                }, 1L);
-            }
+        if (playerData.has(Keys.HAS_PROP, PersistentDataType.BOOLEAN)) {
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (p.isOnline() && p.getPersistentDataContainer().has(Keys.IS_RESPAWNING, PersistentDataType.BOOLEAN)) {
+                    openRespawnMenu(p, true);
+                }
+            }, 1L);
         }
     }
 }

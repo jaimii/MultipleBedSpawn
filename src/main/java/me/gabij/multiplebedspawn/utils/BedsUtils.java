@@ -11,6 +11,7 @@ import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.type.Bed;
 import org.bukkit.entity.Player;
 import org.bukkit.permissions.PermissionAttachmentInfo;
@@ -40,7 +41,6 @@ public class BedsUtils {
         });
     }
 
-    // Formats bed names in Blue & Bold (non-italic) while respecting custom player hex/ampersand colors
     public static Component formatBedName(String customName, String defaultName) {
         if (customName != null && !customName.isEmpty()) {
             return MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(customName)
@@ -52,45 +52,52 @@ public class BedsUtils {
                 .decoration(TextDecoration.ITALIC, false);
     }
 
-    public static NamespacedKey getChunkBedOwnerKey(Block headBed) {
-        return new NamespacedKey(plugin, "bed_" + headBed.getX() + "_" + headBed.getY() + "_" + headBed.getZ());
+    public static NamespacedKey getChunkBedOwnerKey(int x, int y, int z) {
+        return new NamespacedKey(plugin, "bed_" + x + "_" + y + "_" + z);
     }
 
     public static String getExclusiveBedOwner(Block headBed) {
         if (headBed == null) return null;
         PersistentDataContainer chunkPdc = headBed.getChunk().getPersistentDataContainer();
-        return chunkPdc.get(getChunkBedOwnerKey(headBed), PersistentDataType.STRING);
+        return chunkPdc.get(getChunkBedOwnerKey(headBed.getX(), headBed.getY(), headBed.getZ()), PersistentDataType.STRING);
     }
 
     public static void setExclusiveBedOwner(Block headBed, String ownerUuid) {
         if (headBed == null) return;
         PersistentDataContainer chunkPdc = headBed.getChunk().getPersistentDataContainer();
-        chunkPdc.set(getChunkBedOwnerKey(headBed), PersistentDataType.STRING, ownerUuid);
+        chunkPdc.set(getChunkBedOwnerKey(headBed.getX(), headBed.getY(), headBed.getZ()), PersistentDataType.STRING, ownerUuid);
     }
 
     public static void removeExclusiveBedOwner(Block headBed) {
         if (headBed == null) return;
         PersistentDataContainer chunkPdc = headBed.getChunk().getPersistentDataContainer();
-        chunkPdc.remove(getChunkBedOwnerKey(headBed));
+        chunkPdc.remove(getChunkBedOwnerKey(headBed.getX(), headBed.getY(), headBed.getZ()));
     }
 
-    // Finds a player's registered bed UUID by physical coordinates (matches both HEAD and legacy FOOT halves)
+    // Single getBlockData() call + cached primitive integer comparisons
     public static String findBedUUIDAt(PlayerBedsData playerBedsData, Block bedBlock) {
         if (playerBedsData == null || playerBedsData.getPlayerBedData() == null || bedBlock == null) {
             return null;
         }
-        Block headBed = checkIfIsBed(bedBlock);
-        if (headBed == null) {
+        BlockData blockData = bedBlock.getBlockData();
+        if (!(blockData instanceof Bed bedPart)) {
             return null;
+        }
+
+        Block headBed;
+        Block footBed;
+        if (bedPart.getPart() == Bed.Part.FOOT) {
+            footBed = bedBlock;
+            headBed = bedBlock.getRelative(bedPart.getFacing());
+        } else {
+            headBed = bedBlock;
+            footBed = bedBlock.getRelative(bedPart.getFacing().getOppositeFace());
         }
 
         String worldName = headBed.getWorld().getName();
         int headX = headBed.getX();
         int headY = headBed.getY();
         int headZ = headBed.getZ();
-
-        Bed bedPart = (Bed) headBed.getBlockData();
-        Block footBed = headBed.getRelative(bedPart.getFacing().getOppositeFace());
         int footX = footBed.getX();
         int footY = footBed.getY();
         int footZ = footBed.getZ();
@@ -100,10 +107,9 @@ public class BedsUtils {
             if (bedData == null || !bedData.getBedWorld().equalsIgnoreCase(worldName)) {
                 continue;
             }
-            String[] coords = PlayerUtils.splitThree(bedData.getBedCoords());
-            int bx = (int) Double.parseDouble(coords[0]);
-            int by = (int) Double.parseDouble(coords[1]);
-            int bz = (int) Double.parseDouble(coords[2]);
+            int bx = bedData.getBlockX();
+            int by = bedData.getBlockY();
+            int bz = bedData.getBlockZ();
 
             if ((bx == headX && by == headY && bz == headZ) || (bx == footX && by == footY && bz == footZ)) {
                 return entry.getKey();
@@ -115,18 +121,17 @@ public class BedsUtils {
     public static void removePlayerBed(String bedUUID, Player p) {
         PlayerBedsData playerBedsData = BedDataCache.get(p);
         HashMap<String, BedData> beds = playerBedsData.getPlayerBedData();
-        if (beds.containsKey(bedUUID)) {
-            BedData bedData = beds.get(bedUUID);
+        BedData bedData = beds.get(bedUUID);
+        if (bedData != null) {
             playerBedsData.removeBed(bedUUID);
             BedDataCache.set(p, playerBedsData);
 
             if (plugin.getConfig().getBoolean("exclusive-bed")) {
                 World world = Bukkit.getWorld(bedData.getBedWorld());
                 if (world != null) {
-                    String[] loc = PlayerUtils.splitThree(bedData.getBedCoords());
-                    int bx = (int) Double.parseDouble(loc[0]);
-                    int by = (int) Double.parseDouble(loc[1]);
-                    int bz = (int) Double.parseDouble(loc[2]);
+                    int bx = bedData.getBlockX();
+                    int by = bedData.getBlockY();
+                    int bz = bedData.getBlockZ();
                     if (world.isChunkLoaded(bx >> 4, bz >> 4)) {
                         Block bed = checkIfIsBed(world.getBlockAt(bx, by, bz));
                         if (bed != null) {
@@ -136,7 +141,7 @@ public class BedsUtils {
                             }
                         } else {
                             world.getChunkAt(bx >> 4, bz >> 4).getPersistentDataContainer()
-                                    .remove(new NamespacedKey(plugin, "bed_" + bx + "_" + by + "_" + bz));
+                                    .remove(getChunkBedOwnerKey(bx, by, bz));
                         }
                     }
                 }
@@ -149,14 +154,22 @@ public class BedsUtils {
     }
 
     public static boolean checksIfBedExists(Location locBed, Player p, String bedUUID, boolean forceLoad) {
-        World world = locBed.getWorld();
+        if (locBed == null) {
+            removePlayerBed(bedUUID, p);
+            return false;
+        }
+        return checksIfBedExists(locBed.getWorld(), locBed.getBlockX(), locBed.getBlockY(), locBed.getBlockZ(), p, bedUUID, forceLoad);
+    }
+
+    // Zero-allocation primitive coordinate check
+    public static boolean checksIfBedExists(World world, int bx, int by, int bz, Player p, String bedUUID, boolean forceLoad) {
         if (world == null) {
             removePlayerBed(bedUUID, p);
             return false;
         }
 
-        int chunkX = locBed.getBlockX() >> 4;
-        int chunkZ = locBed.getBlockZ() >> 4;
+        int chunkX = bx >> 4;
+        int chunkZ = bz >> 4;
 
         if (!world.isChunkGenerated(chunkX, chunkZ)) {
             removePlayerBed(bedUUID, p);
@@ -172,7 +185,7 @@ public class BedsUtils {
             return true;
         }
 
-        Block bed = checkIfIsBed(world.getBlockAt(locBed));
+        Block bed = checkIfIsBed(world.getBlockAt(bx, by, bz));
         if (bed == null) {
             removePlayerBed(bedUUID, p);
             return false;

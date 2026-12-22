@@ -21,8 +21,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
-import static me.gabij.multiplebedspawn.utils.BedsUtils.checksIfBedExists;
-
 public class PlayerUtils {
 
     static MultipleBedSpawn plugin = MultipleBedSpawn.getInstance();
@@ -70,16 +68,22 @@ public class PlayerUtils {
     }
 
     public static boolean isInsideWorldBorder(Location loc) {
-        if (loc == null || loc.getWorld() == null) return false;
-        return loc.getWorld().getWorldBorder().isInside(loc);
+        return loc != null && loc.getWorld() != null && loc.getWorld().getWorldBorder().isInside(loc);
+    }
+
+    public static boolean isInsideWorldBorder(World world, double x, double z) {
+        if (world == null) return false;
+        WorldBorder border = world.getWorldBorder();
+        Location center = border.getCenter();
+        double halfSize = border.getSize() / 2.0;
+        return Math.abs(x - center.getX()) <= halfSize && Math.abs(z - center.getZ()) <= halfSize;
     }
 
     public static Location getSafeZeroSpawn(World world) {
-        WorldBorder border = world.getWorldBorder();
         int x = 0;
         int z = 0;
-        if (!border.isInside(new Location(world, 0.5, 64.0, 0.5))) {
-            Location center = border.getCenter();
+        if (!isInsideWorldBorder(world, 0.5, 0.5)) {
+            Location center = world.getWorldBorder().getCenter();
             x = center.getBlockX();
             z = center.getBlockZ();
         }
@@ -113,8 +117,11 @@ public class PlayerUtils {
                 world.strikeLightningEffect(loc);
             }
             if (enableParticles) {
-                world.spawnParticle(Particle.PORTAL, loc.clone().add(0, 1, 0), 100, 0.5, 1.0, 0.5, 0.2);
-                world.spawnParticle(Particle.GLOW, loc.clone().add(0, 1, 0), 50, 0.5, 1.0, 0.5, 0.1);
+                double x = loc.getX();
+                double y = loc.getY() + 1.0;
+                double z = loc.getZ();
+                world.spawnParticle(Particle.PORTAL, x, y, z, 100, 0.5, 1.0, 0.5, 0.2);
+                world.spawnParticle(Particle.GLOW, x, y, z, 50, 0.5, 1.0, 0.5, 0.1);
             }
             if (enableSounds) {
                 world.playSound(loc, Sound.ITEM_CHORUS_FRUIT_TELEPORT, SoundCategory.PLAYERS, volume, 1.2f);
@@ -136,7 +143,6 @@ public class PlayerUtils {
             p.setWalkSpeed(0f);
 
             if (isDeathRespawn) {
-                // Genuine Death Respawn: Spectator mode in the sky
                 p.setInvulnerable(true);
                 p.setFallDistance(0f);
 
@@ -153,7 +159,6 @@ public class PlayerUtils {
                 p.setAllowFlight(true);
                 p.setFlying(true);
             } else {
-                // Magic Mirror (Alive): Remain in Survival, vulnerable, but immobilized
                 p.setInvulnerable(false);
                 playerData.set(Keys.CAN_PICKUP_ITEMS, PersistentDataType.BOOLEAN, p.getCanPickupItems());
                 p.setCanPickupItems(false);
@@ -239,8 +244,7 @@ public class PlayerUtils {
             return;
         }
 
-        HashMap<String, BedData> beds = playerBedsData.getPlayerBedData();
-        BedData targetBed = beds.get(uuid);
+        BedData targetBed = playerBedsData.getPlayerBedData().get(uuid);
         if (targetBed == null) {
             undoPropPlayer(p);
             return;
@@ -252,10 +256,7 @@ public class PlayerUtils {
             return;
         }
 
-        String[] loc = splitThree(targetBed.getBedSpawnCoords());
-        Location locSpawn = new Location(world, Double.parseDouble(loc[0]), Double.parseDouble(loc[1]),
-                Double.parseDouble(loc[2]));
-
+        Location locSpawn = new Location(world, targetBed.getSpawnX(), targetBed.getSpawnY(), targetBed.getSpawnZ());
         undoPropPlayer(p);
 
         if (!p.hasPermission("multiplebedspawn.skipcooldown")) {
@@ -287,6 +288,7 @@ public class PlayerUtils {
         return getPlayerBedsCount(p, getPlayerRespawnLoc(p).getWorld());
     }
 
+    // Zero Location allocations when verifying beds in unloaded chunks
     public static Integer getPlayerBedsCount(Player p, World targetWorld) {
         PlayerBedsData playerBedsData = BedDataCache.get(p);
         int playerBedsCount = 0;
@@ -306,11 +308,8 @@ public class PlayerUtils {
                     continue;
                 }
 
-                String[] location = splitThree(bedData.getBedCoords());
-                String bedWorld = bedData.getBedWorld();
-                Location bedLoc = new Location(Bukkit.getWorld(bedWorld), Double.parseDouble(location[0]),
-                        Double.parseDouble(location[1]), Double.parseDouble(location[2]));
-                if (!checksIfBedExists(bedLoc, p, uuid)) {
+                World bedWorld = Bukkit.getWorld(bedData.getBedWorld());
+                if (!BedsUtils.checksIfBedExists(bedWorld, bedData.getBlockX(), bedData.getBlockY(), bedData.getBlockZ(), p, uuid, false)) {
                     playerBedsCount--;
                 }
             }

@@ -2,17 +2,18 @@ package me.gabij.multiplebedspawn.listeners;
 
 import me.gabij.multiplebedspawn.MultipleBedSpawn;
 import me.gabij.multiplebedspawn.models.BedData;
+import me.gabij.multiplebedspawn.models.BedMenuHolder;
 import me.gabij.multiplebedspawn.models.PlayerBedsData;
 import me.gabij.multiplebedspawn.utils.BedDataCache;
 import me.gabij.multiplebedspawn.utils.BedsUtils;
 import me.gabij.multiplebedspawn.utils.Keys;
-import me.gabij.multiplebedspawn.utils.PlayerUtils;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -21,22 +22,34 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Map;
 
 import static me.gabij.multiplebedspawn.utils.BedsUtils.removePlayerBed;
 import static me.gabij.multiplebedspawn.utils.PlayerUtils.getPlayerBedsCount;
 
 public class RemoveMenuHandler implements Listener {
-    static MultipleBedSpawn plugin;
+
+    private static final Component COORDS_LABEL = Component.text("Coords: ", NamedTextColor.BLUE, TextDecoration.BOLD)
+            .decoration(TextDecoration.ITALIC, false);
+    private static final Component BIOME_LABEL = Component.text("Biome: ", NamedTextColor.BLUE, TextDecoration.BOLD)
+            .decoration(TextDecoration.ITALIC, false);
+
+    private static MultipleBedSpawn plugin;
+    private static Component cachedGuiTitle;
+    private static Component cachedCloseName;
 
     public RemoveMenuHandler(MultipleBedSpawn plugin) {
         RemoveMenuHandler.plugin = plugin;
+        String plainTitle = PlainTextComponentSerializer.plainText().serialize(
+                MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(plugin.getMessages("remove-menu-title")));
+        cachedGuiTitle = Component.text(plainTitle, NamedTextColor.BLUE, TextDecoration.BOLD);
+        cachedCloseName = Component.text(plugin.getMessages("close-menu"), NamedTextColor.BLUE, TextDecoration.BOLD)
+                .decoration(TextDecoration.ITALIC, false);
     }
 
     public static void openRemoveMenu(Player p) {
@@ -46,14 +59,14 @@ public class RemoveMenuHandler implements Listener {
         if (playerBedsCount > 0) {
             int bedCount = playerBedsCount + 1;
             int invSize = Math.min(54, ((bedCount + 8) / 9) * 9);
-            Component guiTitle = Component.text(
-                    PlainTextComponentSerializer.plainText().serialize(
-                            MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(plugin.getMessages("remove-menu-title"))),
-                    NamedTextColor.BLUE, TextDecoration.BOLD);
-            Inventory gui = Bukkit.createInventory(p, invSize, guiTitle);
+            BedMenuHolder holder = new BedMenuHolder(BedMenuHolder.MenuType.REMOVE, false);
+            Inventory gui = Bukkit.createInventory(holder, invSize, cachedGuiTitle);
+            holder.setInventory(gui);
 
             populateRemoveItems(gui, p, playerBedsData, invSize);
-            Bukkit.getScheduler().runTaskLater(plugin, () -> p.openInventory(gui), 0L);
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (p.isOnline()) p.openInventory(gui);
+            });
         }
     }
 
@@ -66,10 +79,10 @@ public class RemoveMenuHandler implements Listener {
                 gui.clear();
                 populateRemoveItems(gui, p, playerBedsData, gui.getSize());
             } else {
-                Bukkit.getScheduler().runTaskLater(plugin, () -> p.closeInventory(), 0L);
+                Bukkit.getScheduler().runTask(plugin, () -> p.closeInventory());
             }
         } else {
-            Bukkit.getScheduler().runTaskLater(plugin, () -> p.closeInventory(), 0L);
+            Bukkit.getScheduler().runTask(plugin, () -> p.closeInventory());
         }
     }
 
@@ -81,85 +94,83 @@ public class RemoveMenuHandler implements Listener {
         boolean disableCoords = plugin.getConfig().getBoolean("disable-bed-coords-desc");
         String defaultNameTemplate = plugin.getMessages("default-bed-name");
 
-        AtomicInteger cont = new AtomicInteger(1);
-        beds.forEach((uuid, bed) -> {
-            if (!linkWorlds && !bed.getBedWorld().equalsIgnoreCase(currentWorldName)) {
-                return;
+        int slotIndex = 0;
+        int displayIndex = 1;
+        for (Map.Entry<String, BedData> entry : beds.entrySet()) {
+            if (slotIndex >= invSize - 1) break;
+            String uuid = entry.getKey();
+            BedData bed = entry.getValue();
+            if (bed == null || (!linkWorlds && !bed.getBedWorld().equalsIgnoreCase(currentWorldName))) {
+                continue;
             }
 
             ItemStack item = new ItemStack(bed.getBedMaterial(), 1);
-            ItemMeta item_meta = item.getItemMeta();
-            String bedName = defaultNameTemplate.replace("{1}", cont.toString());
-            item_meta.displayName(BedsUtils.formatBedName(bed.getBedName(), bedName));
+            ItemMeta itemMeta = item.getItemMeta();
+            String bedName = defaultNameTemplate.replace("{1}", Integer.toString(displayIndex++));
+            itemMeta.displayName(BedsUtils.formatBedName(bed.getBedName(), bedName));
 
-            PersistentDataContainer data = item_meta.getPersistentDataContainer();
-            String[] location = PlayerUtils.splitThree(bed.getBedCoords());
-            int bx = (int) Double.parseDouble(location[0]);
-            int by = (int) Double.parseDouble(location[1]);
-            int bz = (int) Double.parseDouble(location[2]);
+            int bx = bed.getBlockX();
+            int by = bed.getBlockY();
+            int bz = bed.getBlockZ();
 
-            List<Component> lore = new ArrayList<>();
+            List<Component> lore = new ArrayList<>(3);
             if (!disableWorld) {
                 lore.add(Component.text(bed.getBedWorld().toUpperCase(), NamedTextColor.BLUE, TextDecoration.BOLD)
                         .decoration(TextDecoration.ITALIC, false));
             }
             if (!disableCoords) {
-                String locText = "X: " + bx + " Y: " + by + " Z: " + bz;
-                lore.add(Component.text("Coords: ", NamedTextColor.BLUE, TextDecoration.BOLD)
-                        .append(Component.text(locText, NamedTextColor.AQUA).decoration(TextDecoration.BOLD, false))
-                        .decoration(TextDecoration.ITALIC, false));
+                lore.add(COORDS_LABEL.append(
+                        Component.text("X: " + bx + " Y: " + by + " Z: " + bz, NamedTextColor.AQUA)
+                                .decoration(TextDecoration.BOLD, false)));
             }
 
             World world = Bukkit.getWorld(bed.getBedWorld());
             if (world != null) {
                 org.bukkit.block.Biome biome = world.getBiome(bx, by, bz);
-                lore.add(Component.text("Biome: ", NamedTextColor.BLUE, TextDecoration.BOLD)
-                        .append(Component.text(BedsUtils.formatBiomeName(biome.getKey().getKey()), NamedTextColor.AQUA)
-                                .decoration(TextDecoration.BOLD, false))
-                        .decoration(TextDecoration.ITALIC, false));
+                lore.add(BIOME_LABEL.append(
+                        Component.text(BedsUtils.formatBiomeName(biome.getKey().getKey()), NamedTextColor.AQUA)
+                                .decoration(TextDecoration.BOLD, false)));
             }
 
-            data.set(Keys.UUID, PersistentDataType.STRING, uuid);
-            data.set(Keys.LOCATION, PersistentDataType.STRING, bed.getBedCoords());
-            data.set(Keys.WORLD, PersistentDataType.STRING, bed.getBedWorld());
+            itemMeta.getPersistentDataContainer().set(Keys.UUID, PersistentDataType.STRING, uuid);
+            itemMeta.lore(lore);
+            item.setItemMeta(itemMeta);
+            gui.setItem(slotIndex++, item);
+        }
 
-            item_meta.lore(lore);
-            item.setItemMeta(item_meta);
-            gui.addItem(item);
-            cont.getAndIncrement();
-        });
-
-        ItemStack item = new ItemStack(Material.BARRIER, 1);
-        ItemMeta item_meta = item.getItemMeta();
-        item_meta.displayName(Component.text(plugin.getMessages("close-menu"), NamedTextColor.BLUE, TextDecoration.BOLD)
-                .decoration(TextDecoration.ITALIC, false));
-        item.setItemMeta(item_meta);
-        gui.setItem(invSize - 1, item);
+        ItemStack closeItem = new ItemStack(Material.BARRIER, 1);
+        ItemMeta closeMeta = closeItem.getItemMeta();
+        closeMeta.displayName(cachedCloseName);
+        closeItem.setItemMeta(closeMeta);
+        gui.setItem(invSize - 1, closeItem);
     }
 
     @EventHandler
     public void onMenuClick(InventoryClickEvent e) {
-        String viewTitle = PlainTextComponentSerializer.plainText().serialize(e.getView().title());
-        String removeTitle = PlainTextComponentSerializer.plainText().serialize(MultipleBedSpawn.LEGACY_SERIALIZER.deserialize(plugin.getMessages("remove-menu-title")));
+        if (!(e.getView().getTopInventory().getHolder(false) instanceof BedMenuHolder holder)
+                || holder.getType() != BedMenuHolder.MenuType.REMOVE) {
+            return;
+        }
 
-        if (viewTitle.equalsIgnoreCase(removeTitle)) {
-            e.setCancelled(true);
-            if (e.getClickedInventory() == null || !e.getClickedInventory().equals(e.getView().getTopInventory())) {
-                return;
-            }
-            Player p = (Player) e.getWhoClicked();
-            if (e.getCurrentItem() != null) {
-                if (e.getCurrentItem().getType().toString().toLowerCase().contains("bed")) {
-                    ItemMeta item_meta = e.getCurrentItem().getItemMeta();
-                    PersistentDataContainer data = item_meta.getPersistentDataContainer();
+        e.setCancelled(true);
+        if (e.getClickedInventory() == null || !e.getClickedInventory().equals(e.getView().getTopInventory())) {
+            return;
+        }
 
-                    String uuid = data.get(Keys.UUID, PersistentDataType.STRING);
-                    removePlayerBed(uuid, p);
-                    updateItens(e.getClickedInventory(), p);
-                } else if (e.getCurrentItem().getType() == Material.BARRIER) {
-                    Bukkit.getScheduler().runTaskLater(plugin, () -> p.closeInventory(), 0L);
-                }
+        Player p = (Player) e.getWhoClicked();
+        ItemStack clicked = e.getCurrentItem();
+        if (clicked == null || clicked.getType() == Material.AIR) {
+            return;
+        }
+
+        if (Tag.BEDS.isTagged(clicked.getType())) {
+            String uuid = clicked.getItemMeta().getPersistentDataContainer().get(Keys.UUID, PersistentDataType.STRING);
+            if (uuid != null) {
+                removePlayerBed(uuid, p);
+                updateItens(e.getClickedInventory(), p);
             }
+        } else if (clicked.getType() == Material.BARRIER) {
+            Bukkit.getScheduler().runTask(plugin, () -> p.closeInventory());
         }
     }
 }

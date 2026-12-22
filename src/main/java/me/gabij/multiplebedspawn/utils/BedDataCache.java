@@ -44,7 +44,7 @@ public class BedDataCache {
         HashMap<String, BedData> beds = data.getPlayerBedData();
         if (beds == null || beds.size() <= 1) return false;
 
-        Map<String, String> coordToBestUuid = new HashMap<>();
+        Map<String, String> coordToBestUuid = new HashMap<>(beds.size());
         List<String> toRemove = new ArrayList<>();
 
         for (Map.Entry<String, BedData> entry : beds.entrySet()) {
@@ -54,14 +54,12 @@ public class BedDataCache {
                 toRemove.add(uuid);
                 continue;
             }
-            String[] coords = PlayerUtils.splitThree(bed.getBedCoords());
-            String normalizedKey = bed.getBedWorld().toLowerCase() + ":"
-                    + (int) Double.parseDouble(coords[0]) + ":"
-                    + (int) Double.parseDouble(coords[1]) + ":"
-                    + (int) Double.parseDouble(coords[2]);
 
-            if (coordToBestUuid.containsKey(normalizedKey)) {
-                String existingUuid = coordToBestUuid.get(normalizedKey);
+            String normalizedKey = bed.getBedWorld().toLowerCase() + ":"
+                    + bed.getBlockX() + ":" + bed.getBlockY() + ":" + bed.getBlockZ();
+
+            String existingUuid = coordToBestUuid.get(normalizedKey);
+            if (existingUuid != null) {
                 BedData existingBed = beds.get(existingUuid);
                 if (existingBed.getBedName() == null && bed.getBedName() != null) {
                     toRemove.add(existingUuid);
